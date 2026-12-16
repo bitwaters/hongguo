@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; media-src blob:; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>P0 · 原片试播</title>
+<style>
+  body { margin: 2rem auto; max-width: 48rem; padding: 0 1rem; font: 16px/1.6 system-ui; color: #edf1f8; background: #161922 }
+  video { width: 100%; max-height: 50vh; background: black; margin: 1rem 0 }
+  button, input { font: inherit; margin: .4rem 0; max-width: 100% }
+  output { display: block; color: #8ae5c8 }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere }
+</style>
+<h1>原片试播 · P0</h1>
+<p>只选自有或获准的本地 MP4、WebM 文件。先测同档其它编码，再测低档。页面不联网，结果仅供核对浏览器能力。</p>
+<input type="file" accept="video/mp4,video/webm" aria-label="选择本地视频">
+<video playsinline preload="auto"></video>
+<output aria-live="polite">等待选择样本</output>
+<button id="start" disabled>开始连续播放</button>
+<button id="seek" disabled>异位跳转</button>
+<button id="resume" disabled>重新加载并恢复</button>
+<p><label><input id="av" type="checkbox" disabled> 已确认全程画面和声音正常</label></p>
+<pre></pre>
+<script src="probe.js"></script>
+</html>
