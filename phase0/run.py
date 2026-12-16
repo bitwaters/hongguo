@@ -20,7 +20,7 @@ NODE = {
 }
 BINFMT = 'tonistiigi/binfmt@sha256:8db0f28060565399642110b798c6c35efcac7c5b3b48c56d36503d3b4d8f93c8'
 SIGNER = 'beilunyang/openhongguo-signer@sha256:d5f5feb0bbcf865b889e974d078734b74a070f8fb9fe11e120432bf16f4a5cdc'
-ISOLATION = ['--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+ISOLATION = ['--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
              '--memory=1g', '--cpus=1', '--pids-limit=128', '--log-driver=none', '--label=hongguo.phase=0']
 
 
@@ -46,8 +46,15 @@ def docker(*args, data=None, env=None):
 
 
 @contextmanager
-def isolated(*args, env=None):
-    cid = docker('run', '-d', '--rm', *ISOLATION, *args, env=env)
+def isolated(*args, env=None, share_with=None):
+    # 联调时只共享本轮断网容器的回环接口。
+    network = 'none'
+    if share_with:
+        mode = docker('inspect', '-f', '{{.HostConfig.NetworkMode}}', share_with)
+        if mode != 'none':
+            raise RuntimeError('拒绝共享有外网的网络命名空间')
+        network = f'container:{share_with}'
+    cid = docker('run', '-d', '--rm', '--network=' + network, *ISOLATION, *args, env=env)
     try:
         yield cid
     finally:
@@ -65,7 +72,7 @@ def emulator(path):
         docker('container', 'rm', cid)
 
 
-def sdk(arch):
+def sdk(arch, integration=False):
     package = download('https://registry.npmjs.org/openhongguo/-/openhongguo-0.4.1.tgz',
                        '3575c6fea8d70455c007d289a6b2527266efa61cae34f5a1e9bf8bb90017fd74')
     archive = download('https://codeload.github.com/beilunyang/openhongguo/tar.gz/' + REF,
@@ -103,6 +110,14 @@ def sdk(arch):
                    '--no-audit', '--no-fund', '--no-save', './sdk.tgz')
             result = {'image': NODE[arch], 'emulated': bool(prefix), 'sdk': '0.4.1',
                       'npm': invoke(npm, '--version'), 'liveRequests': 0}
+            if integration:
+                with ready_signer(share_with=cid) as (_, env):
+                    output = docker('exec', '-i', '-e', 'SIGNER_TOKEN', cid, *node,
+                                    '--input-type=module', '-', arch,
+                                    data=(ROOT / 'integration.mjs').read_bytes(), env=env)
+                result['http'] = json.loads(output)
+                result['signer'] = SIGNER
+                return result
             for stage in ['first', 'restart']:
                 result[stage] = json.loads(invoke('--input-type=module', '-', stage, arch,
                                                   data=(ROOT / 'sdk.mjs').read_bytes()))
@@ -123,11 +138,11 @@ def sdk(arch):
             return result
 
 
-def signer():
-    # 隔离网络内仅检查就绪及空请求认证，不提交真实签名任务。
+@contextmanager
+def ready_signer(share_with=None):
     env = dict(os.environ, SIGNER_TOKEN=secrets.token_hex(32))
     with isolated('--platform=linux/amd64', '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=160m',
-                  '-e', 'SIGNER_TOKEN', SIGNER, env=env) as cid:
+                  '-e', 'SIGNER_TOKEN', SIGNER, env=env, share_with=share_with) as cid:
         probe = r"""
         exec 3<>/dev/tcp/127.0.0.1/19830 || exit 2
         if [ "$1" = ready ]; then
@@ -153,6 +168,11 @@ def signer():
                 time.sleep(1)
         else:
             raise RuntimeError('外置就绪超时')
+        yield request, env
+
+
+def signer():
+    with ready_signer() as (request, _):
         missing, authenticated = request('missing'), request('auth')
         if missing != '401' or authenticated != '400':
             raise RuntimeError('空请求鉴权状态不符合预期')
@@ -163,5 +183,8 @@ def signer():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('case', choices=[*NODE, 'signer'])
-    case = parser.parse_args().case
-    print(json.dumps(signer() if case == 'signer' else sdk(case)))
+    parser.add_argument('--integration', action='store_true', help='联调 SDK 默认 HTTP 客户端与外置服务')
+    args = parser.parse_args()
+    if args.integration and args.case == 'signer':
+        parser.error('--integration 需要指定 Node 架构')
+    print(json.dumps(signer() if args.case == 'signer' else sdk(args.case, args.integration)))
